@@ -1,4 +1,5 @@
 #include "DawPanel.h"
+#include "RemoteServer.h"
 #include "PluginEditor.h"
 
 namespace
@@ -158,6 +159,14 @@ DawPanel::DawPanel (NoirProcessor& p) : proc (p)
         l.setColour (juce::Label::textColourId, NoirLookAndFeel::dim);
     };
 
+    // Phone remote
+    remoteToggle.getProperties().set ("label", true);
+    addAndMakeVisible (remoteToggle);
+    remoteToggle.onClick = [this] { proc.setRemoteEnabled (remoteToggle.getToggleState()); };
+    styleLabel (remoteInfo, "");
+    remoteInfo.setFont (juce::FontOptions (12.0f));
+    addAndMakeVisible (remoteInfo);
+
     // Tempo
     hostSync.getProperties().set ("label", true);
     addAndMakeVisible (hostSync);
@@ -277,6 +286,21 @@ void DawPanel::timerCallback()
     if (proc.mapVersion.load() != lastVersion)
         refreshLists();
 
+    {
+        const bool on = proc.isRemoteEnabled();
+        if (remoteToggle.getToggleState() != on) remoteToggle.setToggleState (on, juce::dontSendNotification);
+        juce::String t;
+        if (on)
+        {
+            const auto ips = RemoteServer::localAddresses();
+            t = "Open on the phone:  http://" + (ips.isEmpty() ? juce::String ("<this PC's IP>") : ips[0]) + ":" + juce::String (proc.remotePort())
+                + "\nPIN: " + proc.remotePin + "   (same Wi-Fi, phone hotspot or Bluetooth tethering)";
+        }
+        else
+            t = "Off. Turn on to control pedals, presets and the looper from your phone's browser.";
+        if (remoteInfo.getText() != t) remoteInfo.setText (t, juce::dontSendNotification);
+    }
+
     juce::String s;
     if (proc.hostKnown.load())
         s = juce::String (proc.hostBpmShown.load(), 1) + " BPM   |   transport " + (proc.hostPlayingShown.load() ? "playing" : "stopped");
@@ -304,6 +328,7 @@ void DawPanel::paint (juce::Graphics& g)
     card (g, syncCard, "TEMPO SYNC");
     card (g, loopCard, "LOOPER  /  TRANSPORT");
     card (g, midiCard, "MIDI CONTROL");
+    card (g, remoteCard, "PHONE REMOTE");
     card (g, macroCard, "MACROS");
 }
 
@@ -322,6 +347,8 @@ void DawPanel::resized()
     loopCard = c1.removeFromBottom (110);
     c1.removeFromBottom (gap);
     syncCard = c1;
+    remoteCard = c2.removeFromBottom (118);
+    c2.removeFromBottom (gap);
     midiCard = c2;
     macroCard = c3;
 
@@ -353,6 +380,13 @@ void DawPanel::resized()
         loopFollow.setBounds (a.removeFromTop (26));
         a.removeFromTop (8);
         loopQuant.setBounds (a.removeFromTop (26));
+    }
+
+    // Phone remote
+    {
+        auto a = remoteCard.reduced (14, 0).withTrimmedTop (34).withTrimmedBottom (8);
+        remoteToggle.setBounds (a.removeFromTop (26));
+        remoteInfo.setBounds (a);
     }
 
     // MIDI

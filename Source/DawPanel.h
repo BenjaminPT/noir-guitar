@@ -53,6 +53,11 @@ private:
     juce::ToggleButton loopFollow { "Follow DAW transport (play / stop)" }, loopQuant { "Quantize loop length to bars" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followAtt, quantAtt;
 
+    // Phone remote
+    juce::ToggleButton remoteToggle { "Phone remote (browser footswitch)" };
+    juce::Label remoteInfo;
+    juce::Rectangle<int> remoteCard;
+
     // MIDI
     juce::Label midiHelp;
     juce::TextButton removeMidi { "Remove selected" }, clearMidi { "Clear all" };

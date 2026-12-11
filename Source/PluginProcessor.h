@@ -20,11 +20,13 @@ struct Pair
     template <class F> void each (F&& f) { f (c[0]); f (c[1]); }
 };
 
+class RemoteServer;
+
 class NoirProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     NoirProcessor();
-    ~NoirProcessor() override { stopTimer(); }
+    ~NoirProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -76,6 +78,15 @@ public:
     std::atomic<bool> loopUndoOk[noir::Looper::NumTracks] {};
     std::atomic<uint32_t> loopMute { 0 };                     // bit t = track t muted
     noir::Looper& loopEngine() { return looper; }
+
+    // ---- Phone remote (HTTP page served from the plug-in; see RemoteServer.h) -------------------------------------
+    struct RemoteCmd { int kind = 0, a = 0, b = 0; };
+    bool queueRemote (RemoteCmd c);                           // server thread: validate + queue (false = rejected)
+    void setRemoteEnabled (bool on);
+    bool isRemoteEnabled() const { return remoteOn.load(); }
+    int  remotePort() const;
+    juce::String remotePin;                                   // 4 digits, kept in the session / preset state
+    float paramRaw (int i) const noexcept { return raw[i]->load(); }
 
     noir::Tuner& getTuner() { return tuner; }
     const noir::SpectrumTap& getEqTap() const { return eqTap; }
@@ -205,6 +216,11 @@ private:
     struct PendingParam { int index; float value; };
     juce::AbstractFifo paramFifo { 512 };
     PendingParam paramBuf[512];
+    std::atomic<bool> remoteOn { false };
+    std::unique_ptr<RemoteServer> remote;
+    juce::AbstractFifo remoteFifo { 64 };
+    RemoteCmd remoteBuf[64];
+    void applyRemote (const RemoteCmd&);
     juce::AbstractFifo loopFifo { 32 };
     int loopBuf[32] {};
     void pushParam (int index, float norm);

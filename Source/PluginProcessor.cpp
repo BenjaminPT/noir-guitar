@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#include "RemoteServer.h"
 
 using NR = juce::NormalisableRange<float>;
 
@@ -43,6 +44,7 @@ NoirProcessor::NoirProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "NOIR", createLayout())
 {
+    remotePin = juce::String (juce::Random::getSystemRandom().nextInt (10000)).paddedLeft ('0', 4);
     for (int i = 0; i < NumParams; ++i)
         raw[i] = apvts.getRawParameterValue (kParams[i].id);
     startTimerHz (50);
@@ -829,8 +831,90 @@ void NoirProcessor::setParamNormalised (int index, float norm01)
     pushParam (index, juce::jlimit (0.0f, 1.0f, norm01));
 }
 
+NoirProcessor::~NoirProcessor()
+{
+    stopTimer();
+    if (remote) remote->stop();
+}
+
+bool NoirProcessor::queueRemote (RemoteCmd c)
+{
+    auto allowedParam = [] (int id)
+    {
+        if (id == (int) Power || id == (int) LoopRev) return true;
+        for (int s = 0; s < NumSlots; ++s) if ((int) kSlotOn[s] == id) return true;
+        return false;
+    };
+    switch (c.kind)
+    {
+        case 0: if (! allowedParam (c.a)) return false; break;
+        case 2: if (c.a < -1 || c.a > 1) return false; break;
+        case 3: if (c.a < 0 || c.a >= (int) factoryPresets().size()) return false; break;
+        case 4: if (c.a < -1 || c.a >= noir::Looper::NumTracks || c.b < LcStop || c.b > LcStopAll) return false; break;
+        case 5: case 6: if (c.a < 0 || c.a >= noir::Looper::NumTracks) return false; break;
+        case 7: if (c.a < (int) Macro1 || c.a > (int) Macro8) return false; c.b = juce::jlimit (0, 1000, c.b); break;
+        case 8: break;
+        default: return false;
+    }
+    int s1, n1, s2, n2;
+    remoteFifo.prepareToWrite (1, s1, n1, s2, n2);
+    if (n1 <= 0) return false;
+    remoteBuf[s1] = c;
+    remoteFifo.finishedWrite (1);
+    return true;
+}
+
+void NoirProcessor::applyRemote (const RemoteCmd& c)          // message thread
+{
+    switch (c.kind)
+    {
+        case 0:
+            if (auto* p = param ((Id) c.a)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f); p->endChangeGesture(); }
+            break;
+        case 2: presetDelta.fetch_add (c.a); break;
+        case 3: pendingPreset.store (c.a); break;
+        case 4: loopRequest (c.a < 0 ? selectedLoopTrack() : c.a, c.b); break;
+        case 5: setParamValue (LoopTrack, (float) c.a); break;
+        case 6: loopMute.fetch_xor (1u << c.a); break;
+        case 7:
+            if (auto* p = param ((Id) c.a)) { p->beginChangeGesture(); p->setValueNotifyingHost ((float) c.b / 1000.0f); p->endChangeGesture(); }
+            break;
+        case 8:
+        {
+            const int sel = selectedLoopTrack();
+            const int st = loopState[sel].load();
+            loopRequest (sel, st == 0 ? LcRecord : (st == 4 ? LcPlay : (st == 2 ? LcOverdub : LcPlay)));
+            break;
+        }
+        default: break;
+    }
+}
+
+void NoirProcessor::setRemoteEnabled (bool on)
+{
+    if (on)
+    {
+        if (! remote) remote = std::make_unique<RemoteServer> (*this);
+        remoteOn.store (remote->start());
+    }
+    else
+    {
+        if (remote) remote->stop();
+        remoteOn.store (false);
+    }
+}
+
+int NoirProcessor::remotePort() const { return remote ? remote->getPort() : 0; }
+
 void NoirProcessor::timerCallback()
 {
+    {
+        int s1, n1, s2, n2;
+        remoteFifo.prepareToRead (remoteFifo.getNumReady(), s1, n1, s2, n2);
+        for (int i = 0; i < n1; ++i) applyRemote (remoteBuf[s1 + i]);
+        for (int i = 0; i < n2; ++i) applyRemote (remoteBuf[s2 + i]);
+        remoteFifo.finishedRead (n1 + n2);
+    }
     int s1, n1, s2, n2;
     paramFifo.prepareToRead (paramFifo.getNumReady(), s1, n1, s2, n2);
     auto apply = [this] (const PendingParam& pp)
@@ -1205,6 +1289,8 @@ void NoirProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int s : getChainOrder()) parts.add (juce::String (s));
     state.setProperty ("order", parts.joinIntoString (","), nullptr);
     state.setProperty ("theme", uiTheme.load(), nullptr);
+    state.setProperty ("remoteOn", remoteOn.load(), nullptr);
+    state.setProperty ("remotePin", remotePin, nullptr);
 
     juce::StringArray midiParts, macroParts;
     for (int i = 0; i < MaxBindings; ++i)
@@ -1238,6 +1324,9 @@ void NoirProcessor::setStateInformation (const void* data, int size)
             const auto midiStr = tree.getProperty ("midibind").toString();
             const auto legacyMidi = tree.getProperty ("midimap").toString();
             const auto macroStr = tree.getProperty ("macros").toString();
+            const bool wantRemote = (bool) tree.getProperty ("remoteOn", false);
+            const auto savedPin = tree.getProperty ("remotePin").toString();
+            if (savedPin.length() == 4 && savedPin.containsOnly ("0123456789")) remotePin = savedPin;
             apvts.replaceState (tree);
 
             for (auto& b : bindings) b.type.store (-1);
@@ -1279,6 +1368,8 @@ void NoirProcessor::setStateInformation (const void* data, int size)
 
             if (path.isNotEmpty())
                 loadIR (juce::File (path));
+
+            if (wantRemote) setRemoteEnabled (true);
         }
     }
 }

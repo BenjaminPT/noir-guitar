@@ -45,7 +45,11 @@ target_sources(NoirGuitar PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/DawPanel.cpp
-    Source/MidiPanel.cpp)
+    Source/MidiPanel.cpp
+    Source/RemoteServer.cpp)
+
+# The phone controller page is compiled into the plug-in (BinaryData::index_html).
+juce_add_binary_data(NoirRemoteData SOURCES remote/index.html)
 
 target_compile_definitions(NoirGuitar PUBLIC
     JUCE_WEB_BROWSER=0
@@ -78,6 +82,7 @@ target_link_libraries(NoirGuitar
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        NoirRemoteData
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags
