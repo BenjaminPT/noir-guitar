@@ -33,6 +33,8 @@ How the phone and the computer connect (a website cannot talk Bluetooth to a plu
 - the phone's personal hotspot (the PC joins it), or
 - **Bluetooth tethering** (Android: Bluetooth tethering; iPhone: Personal Hotspot over Bluetooth) - the PC then gets a network over Bluetooth.
 
+If the page does not open: check that the phone is on the same network as the PC (not mobile data, and not a guest Wi-Fi with client isolation), try each address the plug-in lists (virtual adapters such as VPN / VirtualBox show up too), and open `http://ADDRESS:8765/ping` - it must answer `noir remote ok`. The plug-in shows a "requests received" counter: if it stays 0, the phone is not reaching the PC (usually the firewall or the wrong network).
+
 Windows asks once to allow the app through the firewall (private networks). Nothing is reachable until the switch is on, every request needs the PIN, and traffic stays inside your local network.
 
 ## Build it yourself

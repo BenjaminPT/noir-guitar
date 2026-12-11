@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <atomic>
 
 class NoirProcessor;
 
@@ -19,6 +20,7 @@ public:
     void stop();
     bool isRunning() const { return running; }
     int getPort() const { return port; }
+    int getHits() const { return hits.load(); }          // requests received so far (to see whether the phone reaches us)
     static juce::StringArray localAddresses();
 
 private:
@@ -36,4 +38,5 @@ private:
     juce::StreamingSocket listener;
     int port = 0;
     bool running = false;
+    std::atomic<int> hits { 0 };
 };

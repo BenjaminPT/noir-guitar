@@ -42,4 +42,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\Noir Guitar.exe"; Components:
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Components: standalone; Flags: unchecked
 
 [Run]
+; Phone remote: let the phone reach the plug-in's small web server (TCP 8765-8775), whatever host program loads it.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Noir Guitar Remote"""; Flags: runhidden; StatusMsg: "Configuring firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Noir Guitar Remote"" dir=in action=allow protocol=TCP localport=8765-8775 profile=any"; Flags: runhidden; StatusMsg: "Configuring firewall..."
 Filename: "{app}\Noir Guitar.exe"; Description: "Launch Noir Guitar"; Flags: nowait postinstall skipifsilent; Components: standalone

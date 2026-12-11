@@ -905,6 +905,7 @@ void NoirProcessor::setRemoteEnabled (bool on)
 }
 
 int NoirProcessor::remotePort() const { return remote ? remote->getPort() : 0; }
+int NoirProcessor::remoteHits() const { return remote ? remote->getHits() : 0; }
 
 void NoirProcessor::timerCallback()
 {

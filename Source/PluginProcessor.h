@@ -85,6 +85,7 @@ public:
     void setRemoteEnabled (bool on);
     bool isRemoteEnabled() const { return remoteOn.load(); }
     int  remotePort() const;
+    int  remoteHits() const;
     juce::String remotePin;                                   // 4 digits, kept in the session / preset state
     float paramRaw (int i) const noexcept { return raw[i]->load(); }
 

@@ -293,8 +293,10 @@ void DawPanel::timerCallback()
         if (on)
         {
             const auto ips = RemoteServer::localAddresses();
-            t = "Open on the phone:  http://" + (ips.isEmpty() ? juce::String ("<this PC's IP>") : ips[0]) + ":" + juce::String (proc.remotePort())
-                + "\nPIN: " + proc.remotePin + "   (same Wi-Fi, phone hotspot or Bluetooth tethering)";
+            juce::String addrs;
+            for (const auto& ip : ips) addrs << (addrs.isEmpty() ? "" : "  or  ") << "http://" << ip << ":" << juce::String (proc.remotePort());
+            t = "Open on the phone:  " + (addrs.isEmpty() ? juce::String ("(no network found)") : addrs)
+                + "\nPIN: " + proc.remotePin + "   |   requests received: " + juce::String (proc.remoteHits());
         }
         else
             t = "Off. Turn on to control pedals, presets and the looper from your phone's browser.";
@@ -347,7 +349,7 @@ void DawPanel::resized()
     loopCard = c1.removeFromBottom (110);
     c1.removeFromBottom (gap);
     syncCard = c1;
-    remoteCard = c2.removeFromBottom (118);
+    remoteCard = c2.removeFromBottom (136);
     c2.removeFromBottom (gap);
     midiCard = c2;
     macroCard = c3;

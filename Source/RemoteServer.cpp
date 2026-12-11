@@ -23,7 +23,7 @@ bool RemoteServer::start()
     if (running) return true;
     for (int tryPort = 8765; tryPort < 8776; ++tryPort)
     {
-        if (listener.createListener (tryPort, {}))
+        if (listener.createListener (tryPort, "0.0.0.0"))
         {
             port = tryPort;
             running = true;
@@ -116,9 +116,12 @@ void RemoteServer::handle (juce::StreamingSocket& c)
     const auto parts = juce::StringArray::fromTokens (first, " ", "");
     if (parts.size() < 2 || (parts[0] != "GET" && parts[0] != "POST")) { replyText (c, 400, "text/plain", "bad request"); return; }
 
+    hits.fetch_add (1);
     const auto target = parts[1];
     const auto path = target.upToFirstOccurrenceOf ("?", false, false);
     const auto query = target.fromFirstOccurrenceOf ("?", false, false);
+
+    if (path == "/ping") { replyText (c, 200, "text/plain", "noir remote ok"); return; }
 
     if (path == "/" || path == "/index.html")
     {
