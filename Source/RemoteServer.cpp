@@ -111,7 +111,7 @@ void RemoteServer::handle (juce::StreamingSocket& c)
     if (n <= 0) return;
     buf[n] = 0;
 
-    const juce::String req (juce::CharPointer_UTF8 (buf));
+    const juce::String req = juce::String::fromUTF8 (buf);
     const auto first = req.upToFirstOccurrenceOf ("\r\n", false, false).trim();
     const auto parts = juce::StringArray::fromTokens (first, " ", "");
     if (parts.size() < 2 || (parts[0] != "GET" && parts[0] != "POST")) { replyText (c, 400, "text/plain", "bad request"); return; }
