@@ -23,6 +23,11 @@ A new release is built automatically on every push to `main`.
 ## Multi-track looper
 Up to 30 independent tracks, up to 20 s each, looping until stopped. Drag the handles at both ends of a waveform to trim, double-click a waveform to reset the trim, mouse wheel scrolls the track list.
 
+Loops are sample-exact: every track is exactly as long as the take (or a whole number of bars with *Quantize*, recording continues to the next bar line instead of padding with silence), and the wrap point is cross-faded against the audio recorded just before the start, so there is no gap or click at the seam, also with trim, half/double speed and reverse.
+
+## Your own guitar impulse responses (IR)
+Drag a `.wav` / `.aif` / `.flac` cabinet IR onto the plug-in window, or right-click the **Cab** pedal -> *Load IR file*. The file is copied into the IR library folder (it then appears in the same menu), the first 1.5 s are used, stereo is mixed to mono and the tail is faded out. The IR is remembered with the session.
+
 ## Phone remote (footswitch / controller in the phone's browser)
 Turn on **DAW tab -> PHONE REMOTE**. The plug-in shows an address like `http://192.168.1.20:8765` and a 4-digit PIN. Open that address in the phone's browser (Safari / Chrome), enter the PIN, and add it to the home screen if you like.
 

@@ -34,11 +34,15 @@ public:
     static constexpr int NumPeaks = 640;
     static constexpr double MaxSeconds = 20.0;
     static constexpr int PreAllocated = 8;
+    static constexpr double PreRollSeconds = 0.03;   // audio kept from before REC: it is cross-faded into the loop seam
 
     void prepare (double sampleRate)
     {
         sr = sampleRate;
         maxLen = (int) (MaxSeconds * sr);
+        pre = (int) (PreRollSeconds * sr);
+        ring.reset (new float[(size_t) juce::jmax (1, pre)]());
+        ringPos = 0;
         binSize = juce::jmax (1, maxLen / NumPeaks);
         for (int t = 0; t < NumTracks; ++t)
         {
@@ -57,7 +61,7 @@ public:
         t = juce::jlimit (0, NumTracks - 1, t);
         auto& k = tr[t];
         if (k.data.load (std::memory_order_acquire) != nullptr || maxLen <= 0) return;
-        k.store.reset (new float[(size_t) maxLen]());
+        k.store.reset (new float[(size_t) (maxLen + pre + 2)]());
         k.data.store (k.store.get(), std::memory_order_release);
     }
 
@@ -138,10 +142,17 @@ public:
 
         if (k.recording)                                   // closing a take
         {
-            finishTake (t);
-            if (! k.has) return;
-            if (m == Record) m = Play;
-            k.mode = m == Stop ? Stop : (m == Overdub ? Overdub : Play);
+            if (k.stopAt > 0) return;                      // already waiting for the bar line
+            const int nm = m == Stop ? Stop : (m == Overdub ? Overdub : Play);
+            if (quantSamples > 0.0 && k.writePos >= (int) (0.05 * sr))
+            {
+                // keep recording up to the next whole bar instead of padding with silence
+                int target = (int) (std::ceil ((double) k.writePos / quantSamples - 1.0e-9) * quantSamples);
+                if (target > maxLen) target = (int) (std::floor ((double) maxLen / quantSamples) * quantSamples);
+                if (target > k.writePos) { k.stopAt = target; k.nextMode = nm; return; }
+                if (target > 0 && target < k.writePos) k.writePos = target;
+            }
+            finishTake (t, nm);
             return;
         }
 
@@ -150,6 +161,8 @@ public:
             if (d == nullptr) return;                      // buffer not allocated yet (UI will do it)
             if (recording >= 0) finishTake (recording);
             for (int i = 0; i < NumPeaks; ++i) k.peaks[i].store (0.0f, std::memory_order_relaxed);
+            for (int j = 0; j < pre; ++j) d[j] = ring[(size_t) ((ringPos + j) % pre)];   // pre-roll: what was played just before REC
+            k.stopAt = -1;
             k.has = false; k.mode = Record; k.recording = true; k.wipe = false;
             k.len.store (0); k.trimA.store (0); k.trimB.store (0);
             k.pos = 0.0; k.writePos = 0; recording = t;
@@ -189,20 +202,22 @@ public:
 
         if (recording >= 0)
         {
-            auto& k = tr[recording];
+            const int rt = recording;
+            auto& k = tr[rt];
             float* d = k.data.load (std::memory_order_relaxed);
             if (k.writePos < maxLen && d != nullptr)
             {
-                d[k.writePos] = in;
+                d[pre + k.writePos] = in;
                 const int b = juce::jmin (NumPeaks - 1, k.writePos / binSize);
                 const float v = std::abs (in);
                 if (v > k.peaks[b].load (std::memory_order_relaxed)) k.peaks[b].store (v, std::memory_order_relaxed);
                 ++k.writePos;
                 k.len.store (k.writePos, std::memory_order_relaxed);
                 k.pos = (double) k.writePos;
+                if (k.stopAt > 0 && k.writePos >= k.stopAt) finishTake (rt, k.nextMode);
             }
             else
-                finishTake (recording, true);
+                finishTake (rt, Play);
         }
 
         float sum = 0.0f;
@@ -220,24 +235,26 @@ public:
             if (b - a < 2) continue;
             if (k.pos < (double) a || k.pos >= (double) b) k.pos = reverse ? (double) (b - 1) : (double) a;
 
+            // The loop is exactly [a, b) long. Near the end the signal is cross-faded (equal power) into the audio that
+            // came just *before* the start, so the wrap from b back to a is continuous: no gap, no dip, no click.
+            float s = readAt (d, k.pos);
+            const int fade = juce::jmin (pre, (b - a) / 2);
+            const double dist = (double) b - k.pos;
+            if (fade > 0 && dist < (double) fade)
+            {
+                const float tt = 1.0f - (float) (dist / (double) fade);
+                const float s2 = readAt (d, (double) a - dist);
+                s = s * std::cos (tt * 1.5707963f) + s2 * std::sin (tt * 1.5707963f);
+            }
             const int i0 = (int) k.pos;
-            int i1 = i0 + 1; if (i1 >= b) i1 = a;
-            const float fr = (float) (k.pos - (double) i0);
-            float s = d[i0] + fr * (d[i1] - d[i0]);
-
-            // short fades at the window edges keep trimmed loops click-free
-            const int fade = juce::jmin (96, (b - a) / 2);
-            const int fromA = i0 - a, fromB = b - 1 - i0;
-            if (fromA < fade) s *= (float) fromA / (float) fade;
-            if (fromB < fade) s *= (float) fromB / (float) fade;
 
             if ((muteMask & (1u << t)) == 0) sum += s;
 
             if (k.mode == Overdub)
             {
-                d[i0] += in;
+                d[pre + i0] += in;
                 const int pb = juce::jmin (NumPeaks - 1, i0 / binSize);
-                const float v = std::abs (d[i0]);
+                const float v = std::abs (d[pre + i0]);
                 if (v > k.peaks[pb].load (std::memory_order_relaxed)) k.peaks[pb].store (v, std::memory_order_relaxed);
             }
 
@@ -246,12 +263,24 @@ public:
             else if (k.pos < (double) a) k.pos += (double) (b - a);
         }
 
+        if (pre > 0) { ring[(size_t) ringPos] = in; if (++ringPos >= pre) ringPos = 0; }
+
         sum *= level;
         outL = inL + sum;
         outR = inR + sum;
     }
 
 private:
+    // Linear-interpolated read; take coordinates (0 = first recorded sample, negative = pre-roll).
+    inline float readAt (const float* d, double p) const noexcept
+    {
+        const double f0 = std::floor (p);
+        const int i = (int) f0;
+        const float fr = (float) (p - f0);
+        const float* x = d + pre + i;
+        return x[0] + fr * (x[1] - x[0]);
+    }
+
     struct Track
     {
         std::atomic<float*> data { nullptr };
@@ -259,37 +288,31 @@ private:
         std::atomic<int> len { 0 }, trimA { 0 }, trimB { 0 }, posUi { 0 };
         std::atomic<float> peaks[NumPeaks];
         double pos = 0.0;
-        int mode = Stop, writePos = 0, wipePos = 0;
+        int mode = Stop, writePos = 0, wipePos = 0, stopAt = -1, nextMode = Play;
         bool has = false, recording = false, wipe = false;
 
         Track() { for (auto& p : peaks) p.store (0.0f, std::memory_order_relaxed); }
 
         void reset() noexcept
         {
-            mode = Stop; has = false; recording = false; pos = 0.0; writePos = 0; wipePos = 0;
+            mode = Stop; has = false; recording = false; pos = 0.0; writePos = 0; wipePos = 0; stopAt = -1; nextMode = Play;
             len.store (0); trimA.store (0); trimB.store (0); posUi.store (0);
             for (auto& p : peaks) p.store (0.0f, std::memory_order_relaxed);
         }
     };
 
-    // Close the take that is being recorded; ends up playing (or empty if it was too short).
-    void finishTake (int t, bool autoStop = false) noexcept
+    // Close the take that is being recorded; the track then plays (or is empty if the take was too short).
+    void finishTake (int t, int nextMode = Play) noexcept
     {
         auto& k = tr[t];
         float* d = k.data.load (std::memory_order_relaxed);
         recording = -1;
         k.recording = false;
-        int len = k.writePos;
+        k.stopAt = -1;
+        const int len = k.writePos;
         if (d == nullptr || len < (int) (0.05 * sr)) { k.reset(); k.wipe = true; return; }
-        if (quantSamples > 0.0 && ! autoStop)
-        {
-            const double bars = juce::jmax (1.0, std::round ((double) len / quantSamples));
-            const int newLen = (int) juce::jmin ((double) maxLen, bars * quantSamples);
-            for (int i = len; i < newLen; ++i) d[i] = 0.0f;
-            len = newLen;
-        }
         k.len.store (len); k.trimA.store (0); k.trimB.store (len);
-        k.pos = 0.0; k.has = true; k.mode = Play;
+        k.pos = 0.0; k.has = true; k.mode = nextMode;
     }
 
     // Cleared tracks are zeroed a few samples at a time (never blocks the audio thread).
@@ -300,13 +323,14 @@ private:
             if (! k.wipe) continue;
             float* d = k.data.load (std::memory_order_relaxed);
             if (d == nullptr) { k.wipe = false; continue; }
-            for (int n = 0; n < 128 && k.wipePos < maxLen; ++n, ++k.wipePos) d[k.wipePos] = 0.0f;
-            if (k.wipePos >= maxLen) { k.wipe = false; k.wipePos = 0; }
+            for (int n = 0; n < 128 && k.wipePos < maxLen + pre + 2; ++n, ++k.wipePos) d[k.wipePos] = 0.0f;
+            if (k.wipePos >= maxLen + pre + 2) { k.wipe = false; k.wipePos = 0; }
         }
     }
 
     double sr = 44100.0, quantSamples = 0.0;
-    int maxLen = 0, binSize = 1, recording = -1;
+    int maxLen = 0, binSize = 1, recording = -1, pre = 0, ringPos = 0;
+    std::unique_ptr<float[]> ring;
     Track tr[NumTracks];
 };
 

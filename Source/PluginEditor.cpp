@@ -2018,9 +2018,29 @@ void NoirEditor::chooseIR()
                           {
                               const auto f = fc.getResult();
                               if (f.existsAsFile())
-                                  proc.loadIR (f);
+                                  toast (proc.importIR (f) ? "IR loaded: " + f.getFileNameWithoutExtension()
+                                                           : "Could not read that file as an impulse response");
                               timerCallback();
                           });
+}
+
+bool NoirEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;aif;aiff;flac")) return true;
+    return false;
+}
+
+void NoirEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (const auto& f : files)
+    {
+        const juce::File file (f);
+        if (! file.hasFileExtension ("wav;aif;aiff;flac")) continue;
+        toast (proc.importIR (file) ? "IR loaded: " + file.getFileNameWithoutExtension()
+                                    : "Could not read that file as an impulse response");
+        break;
+    }
 }
 
 void NoirEditor::toast (const juce::String& msg)

@@ -53,7 +53,8 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     // Cabinet impulse response (message thread only)
-    void loadIR (const juce::File& file);
+    bool loadIR (const juce::File& file);
+    bool importIR (const juce::File& file);      // copy into the IR library, then load
     void clearIR() { irPath.clear(); irLoaded.store (false); }
     juce::String getIRName() const { return irPath.isEmpty() ? juce::String() : juce::File (irPath).getFileNameWithoutExtension(); }
     bool hasIR() const { return irLoaded.load(); }

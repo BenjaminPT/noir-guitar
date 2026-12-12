@@ -262,7 +262,7 @@ private:
     float phase = 0.0f;
 };
 
-class NoirEditor : public juce::AudioProcessorEditor, private juce::Timer
+class NoirEditor : public juce::AudioProcessorEditor, private juce::Timer, public juce::FileDragAndDropTarget
 {
 public:
     explicit NoirEditor (NoirProcessor&);
@@ -284,6 +284,8 @@ private:
     void timerCallback() override;
     void animTick();
     void chooseIR();
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
     void setAllEffects (bool on);
     void layoutCards (bool animate);
     void syncOrderFromProcessor();

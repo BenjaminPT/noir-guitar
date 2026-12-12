@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "PluginEditor.h"
 #include "Presets.h"
 #include "RemoteServer.h"
@@ -1266,19 +1267,62 @@ void NoirProcessor::setLinkRange (int macro, int linkIndex, float lo, float hi)
 }
 
 //==============================================================================
-void NoirProcessor::loadIR (const juce::File& file)
+// Reads the file itself (so a bad or huge file is rejected here, not inside the audio engine), keeps at most
+// 1.5 s, mixes to mono, fades the tail out and hands the clean buffer to the convolvers.
+bool NoirProcessor::loadIR (const juce::File& file)
 {
     if (! file.existsAsFile())
-        return;
+        return false;
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (reader == nullptr || reader->numChannels < 1 || reader->sampleRate < 8000.0 || reader->lengthInSamples < 32)
+        return false;
+
+    const double rate = reader->sampleRate;
+    const int n = (int) juce::jmin ((juce::int64) reader->lengthInSamples, (juce::int64) (1.5 * rate));
+    const int chs = (int) juce::jmin ((unsigned int) 2, reader->numChannels);
+    juce::AudioBuffer<float> raw (chs, n);
+    if (! reader->read (&raw, 0, n, 0, true, chs > 1))
+        return false;
+
+    juce::AudioBuffer<float> ir (1, n);
+    ir.copyFrom (0, 0, raw, 0, 0, n);
+    if (chs > 1)
+    {
+        ir.addFrom (0, 0, raw, 1, 0, n);
+        ir.applyGain (0.5f);
+    }
+
+    const int fadeN = juce::jmin (n / 4, (int) (0.01 * rate));        // 10 ms cosine fade-out: no click at the truncated end
+    float* x = ir.getWritePointer (0);
+    for (int i = 0; i < fadeN; ++i)
+        x[n - fadeN + i] *= 0.5f * (1.0f + std::cos (juce::MathConstants<float>::pi * (float) (i + 1) / (float) fadeN));
 
     for (auto& c : convolution)
-        c.loadImpulseResponse (file,
+        c.loadImpulseResponse (juce::AudioBuffer<float> (ir), rate,
                                juce::dsp::Convolution::Stereo::no,
                                juce::dsp::Convolution::Trim::yes,
-                               0,
                                juce::dsp::Convolution::Normalise::yes);
     irPath = file.getFullPathName();
     irLoaded.store (true);
+    return true;
+}
+
+// Copies the file into the IR library folder (so it shows up in the cabinet menu) and loads it.
+bool NoirProcessor::importIR (const juce::File& file)
+{
+    auto target = file;
+    const auto dir = irLibraryDir();
+    if (dir.createDirectory().wasOk() && file.getParentDirectory() != dir)
+    {
+        const auto copy = dir.getNonexistentChildFile (file.getFileNameWithoutExtension(), file.getFileExtension());
+        if (file.copyFileTo (copy)) target = copy;
+    }
+    if (loadIR (target)) return true;
+    if (target != file) target.deleteFile();
+    return false;
 }
 
 void NoirProcessor::getStateInformation (juce::MemoryBlock& destData)
